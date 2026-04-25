@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>我的私人書庫</title>
+    <style>
+        :root { --primary: #2c3e50; --accent: #3498db; --bg: #1a1a1a; }
+        body { font-family: -apple-system, sans-serif; margin: 0; background: var(--bg); color: #eee; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+        header { background: var(--primary); padding: 10px; text-align: center; font-size: 1.2rem; font-weight: bold; }
+        
+        /* 閱讀器區域 */
+        #viewer { flex: 1; display: flex; align-items: center; justify-content: center; position: relative; background: #000; cursor: pointer; }
+        #bookPage { max-width: 100%; max-height: 100%; object-fit: contain; filter: contrast(1.1); }
+        
+        /* 浮動標籤 */
+        .info-overlay { position: absolute; bottom: 20px; background: rgba(0,0,0,0.5); padding: 5px 15px; border-radius: 20px; font-size: 0.9rem; pointer-events: none; }
+        
+        /* 控制面板 */
+        .controls { background: #2c3e50; padding: 15px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        button { border: none; padding: 12px; border-radius: 8px; font-weight: bold; cursor: pointer; color: white; background: #34495e; -webkit-tap-highlight-color: transparent; }
+        .btn-scan { background: var(--accent); grid-column: span 3; margin-bottom: 5px; }
+        .btn-del { background: #e74c3c; }
+        
+        /* 隱藏原生輸入框 */
+        #fileInput { display: none; }
+    </style>
+</head>
+<body>
+
+<header>📖 My Private E-Book</header>
+
+<div id="viewer" onclick="handleViewerClick(event)">
+    <div id="placeholder">點擊下方按鈕開始掃描書籍</div>
+    <img id="bookPage" style="display:none;">
+    <div class="info-overlay" id="pageTag">0 / 0</div>
+</div>
+
+<div class="controls">
+    <button class="btn-scan" onclick="document.getElementById('fileInput').click()">📸 掃描新頁面 (拍照/上傳)</button>
+    <button onclick="changePage(-1)">⬅️ 上一頁</button>
+    <button class="btn-del" onclick="deleteCurrentPage()">🗑️ 刪除</button>
+    <button onclick="changePage(1)">下一頁 ➡️</button>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" capture="camera" multiple>
+
+<script>
+    let db;
+    let pageIds = [];
+    let currentIndex = 0;
+
+    // 初始化 IndexedDB
+    const request = indexedDB.open("EbookDB", 1);
+    request.onupgradeneeded = e => {
+        e.target.result.createObjectStore("pages", { autoIncrement: true });
+    };
+    request.onsuccess = e => {
+        db = e.target.result;
+        loadPageList();
+    };
+
+    // 處理圖片上傳
+    document.getElementById('fileInput').onchange = async (e) => {
+        const files = Array.from(e.target.files);
+        if (files.length === 0) return;
+
+        for (const file of files) {
+            const base64 = await convertToBase64(file);
+            await saveToDB(base64);
+        }
+        loadPageList(true); // 上傳完跳轉到最新一頁
+    };
+
+    function convertToBase64(file) {
+        return new Promise((resolve) => {
+            const reader = new FileReader();
+            reader.onload = e => resolve(e.target.result);
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function saveToDB(data) {
+        return new Promise((resolve) => {
+            const tx = db.transaction("pages", "readwrite");
+            tx.objectStore("pages").add(data);
+            tx.oncomplete = resolve;
+        });
+    }
+
+    function loadPageList(jumpToLast = false) {
+        const tx = db.transaction("pages", "readonly");
+        tx.objectStore("pages").getAllKeys().onsuccess = e => {
+            pageIds = e.target.result;
+            if (pageIds.length > 0) {
+                if (jumpToLast) currentIndex = pageIds.length - 1;
+                renderPage();
+            } else {
+                resetViewer();
+            }
+        };
+    }
+
+    function renderPage() {
+        const id = pageIds[currentIndex];
+        db.transaction("pages").objectStore("pages").get(id).onsuccess = e => {
+            const img = document.getElementById('bookPage');
+            img.src = e.target.result;
+            img.style.display = "block";
+            document.getElementById('placeholder').style.display = "none";
+            document.getElementById('pageTag').innerText = `${currentIndex + 1} / ${pageIds.length}`;
+        };
+    }
+
+    function changePage(step) {
+        const newIndex = currentIndex + step;
+        if (newIndex >= 0 && newIndex < pageIds.length) {
+            currentIndex = newIndex;
+            renderPage();
+        }
+    }
+
+    function deleteCurrentPage() {
+        if (!confirm("確定要刪除這頁嗎？")) return;
+        const id = pageIds[currentIndex];
+        const tx = db.transaction("pages", "readwrite");
+        tx.objectStore("pages").delete(id);
+        tx.oncomplete = () => {
+            if (currentIndex > 0) currentIndex--;
+            loadPageList();
+        };
+    }
+
+    function resetViewer() {
+        document.getElementById('bookPage').style.display = "none";
+        document.getElementById('placeholder').style.display = "block";
+        document.getElementById('pageTag').innerText = "0 / 0";
+    }
+
+    // 點擊螢幕左右兩側換頁 (像真的電子書一樣)
+    function handleViewerClick(e) {
+        const width = window.innerWidth;
+        if (e.clientX > width / 2) {
+            changePage(1);
+        } else {
+            changePage(-1);
+        }
+    }
+</script>
+</body>
+</html>
